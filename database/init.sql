@@ -1,5 +1,5 @@
 -- 住民與醫囑管理系統 MVP（PostgreSQL 1:N Schema）
--- 修正原題 patients.OrderId 設計為標準一對多（1:N）外鍵關聯，確保醫療資料強一致性
+-- 由於單一住民可新增多筆醫囑，以標準一對多（1:N）外鍵關聯實作
 
 CREATE TABLE IF NOT EXISTS patients (
   id SERIAL PRIMARY KEY,
@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS patients (
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   patient_id INTEGER NOT NULL REFERENCES patients(id),
-  message TEXT NOT NULL,
+  message TEXT NOT NULL CHECK (btrim(message) <> ''),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

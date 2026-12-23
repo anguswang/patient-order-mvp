@@ -1,8 +1,13 @@
 const orderService = require('../services/orderService');
 
 function parsePositiveInt(rawValue, fieldName) {
+  if (typeof rawValue !== 'string' || !/^\d+$/.test(rawValue)) {
+    const err = new Error(`無效的 ${fieldName}`);
+    err.statusCode = 400;
+    throw err;
+  }
   const parsed = Number(rawValue);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     const err = new Error(`無效的 ${fieldName}`);
     err.statusCode = 400;
     throw err;

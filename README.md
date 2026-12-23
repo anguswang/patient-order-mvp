@@ -10,29 +10,46 @@
 - Node.js 18+ 與 npm
 - Docker Desktop（僅用於啟動本機 PostgreSQL）
 
-### Step 1：安裝前後端依賴並確認環境變數
+### Step 1：複製環境變數並安裝前後端依賴（首次執行）
 ```bash
-# 安裝後端依賴
-cd backend && npm install && cp -n .env.example .env && cd ..
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 
-# 安裝前端依賴
-cd frontend && npm install && cp -n .env.example .env && cd ..
+cd backend && npm install && cd ..
+cd frontend && npm install && cd ..
 ```
 
-### Step 2：啟動本機 PostgreSQL（首次啟動會自動建表與寫入 5 位住民與範例醫囑）
+### Step 2：啟動本機 PostgreSQL 並等待就緒
 ```bash
-docker compose up -d
+docker compose up -d --wait
 ```
+首次啟動會自動執行 `database/init.sql` 建立資料表、複合索引與 5 位住民及範例醫囑。
 
-### Step 3：一鍵啟動前後端開發伺服器
+### Step 3：啟動前後端開發伺服器
+
+#### macOS / Linux（一鍵啟動）
 ```bash
 ./start.sh
 ```
+按 `Ctrl + C` 時，`start.sh` 會透過 `trap` 一併停止前後端程序。
+
+#### Windows（手動啟動）
+請開啟兩個終端機視窗，分別執行：
+```powershell
+# 終端機 1（後端）
+cd backend
+npm run dev
+```
+```powershell
+# 終端機 2（前端）
+cd frontend
+npm run dev
+```
+
 - Backend API：`http://localhost:3000`
 - Frontend UI：`http://localhost:5173`
-- 按 `Ctrl + C` 時，`start.sh` 會透過 `trap` 捕捉 `EXIT INT TERM` 訊號並一併停止前後端程序。
 
-> 如需重置本機測試資料，可執行 `docker compose down -v && docker compose up -d`。
+> 如需重置本機測試資料，可執行 `docker compose down -v && docker compose up -d --wait`。
 
 ---
 
@@ -49,26 +66,23 @@ docker compose up -d
 
 ## 3. 架構決策理由
 
-### 3.1 為何選擇 PostgreSQL 而非 MongoDB
-- **強一致性與外鍵約束**：醫療照護場景中的「住民」與「醫囑」屬於高度結構化關聯資料，不允許出現孤兒醫囑（指向不存在的住民）或部分寫入失敗的髒資料。PostgreSQL 原生支援 ACID 交易與 `FOREIGN KEY` 約束，能在資料庫層級直接守住資料完整性。
-- **查詢與報表擴充性**：未來若需串接交班紀錄、用藥統計或時間區間稽核，關聯式 SQL 與 B-Tree 索引具備更穩定的執行計畫與可預測效能。
+### 3.1 PostgreSQL 選型
+- 主打標準 `1:N` 關聯與 **Foreign Key 約束**（`orders.patient_id REFERENCES patients(id)`），從資料庫層級確保每筆醫囑必定隸屬於某位存在的住民，避免孤兒資料。
+- 搭配欄位約束（`NOT NULL`、`CHECK (btrim(message) <> '')`），讓資料完整性不只依賴應用層防呆。
 
-### 3.2 為何將 `OrderId` 改為 `1:N`，並建立 `(patient_id, created_at DESC)` 複合索引
-- **1:N 正規化關聯**：原題將 `OrderId` 放在 `patients` 表上會限制每位住民只能關聯單筆醫囑（或被迫存成陣列失去外鍵保護）。改由 `orders.patient_id REFERENCES patients(id)` 建立標準一對多關聯，一位住民可自然擁有多筆歷史與現行醫囑。
-- **單一複合索引設計（不另建單一 `patient_id` 索引）**：
+### 3.2 `1:N` Schema 設計與 `(patient_id, created_at DESC)` 複合索引
+- **為何採用 `1:N` 關聯**：因需求「可新增 Order」代表單一住民會擁有多筆醫囑，故以 `orders.patient_id` 參照 `patients.id` 建立標準一對多關聯。
+- **複合索引設計（不另建單一 `patient_id` 索引）**：
   ```sql
   CREATE INDEX idx_orders_patient_created_at ON orders (patient_id, created_at DESC);
   ```
-  1. **最左前綴原則（Leftmost Prefix）**：索引以 `patient_id` 為最左欄位，已同時涵蓋單純的 `WHERE patient_id = $1` 查詢，避免重複建立單欄索引而拖慢 `INSERT` / `UPDATE` 寫入效能。
-  2. **免記憶體排序與雙向掃描**：列表查詢使用 `WHERE patient_id = $1 ORDER BY created_at DESC`，可直接沿索引順序讀取而免去 Sort 步驟；此外 PostgreSQL B-Tree 支援雙向掃描，未來若需改為 `ORDER BY created_at ASC` 亦可反向掃描不觸發排序。
+  - 依最左前綴原則，已涵蓋 `WHERE patient_id = $1` 查詢，避免重複建索引增加寫入成本。
+  - 此複合索引是**為資料量成長後預作準備**；在 MVP 僅數筆測試資料的情況下，PostgreSQL 查詢規劃器（`EXPLAIN`）多半仍會選擇成本更低的 `Seq Scan + Sort`。待資料量擴大後，配合 `ORDER BY created_at DESC` 即可走索引免去記憶體排序，且 B-Tree 支援雙向掃描，未來改為 `ASC` 亦可反向掃描。
 
-### 3.3 環境無關設計（Environment-Agnostic）
-- **配置與程式解耦**：後端透過 `backend/.env` 管理 `PORT`、`DATABASE_URL`、`CORS_ORIGIN`；前端透過 `frontend/.env` 管理 `VITE_API_URL`。程式碼本身不寫死任何本機或雲端位址。
-- **雲端 SSL 自動判斷**：`backend/src/db/pool.js` 檢查 `DATABASE_URL` 是否包含 `sslmode=require` 或 `neon.tech`，自動啟用 SSL 連線，未來切換至 Neon、GCP Cloud SQL 或 AWS RDS 時無須修改程式碼。
-- **Docker 單純化**：`docker-compose.yml` 僅管理本機 PostgreSQL，前後端在本機直接以 `npm run dev` 開發，保持最快熱重載與最直白除錯體驗。
+### 3.3 環境切換與解耦說明
+- **後端**：透過 `DATABASE_URL` 以連線設定切換環境（本機 Docker、Neon、GCP Cloud SQL、AWS RDS 等；如 AWS RDS 等雲端服務可能另需指定 CA 憑證），不需修改業務程式碼。
+- **前端**：透過 `VITE_API_URL` 指定後端位址。需注意 Vite 的 `VITE_*` 環境變數是在 **build time** 注入靜態檔案中，因此切換不同部署環境時需要重新執行 `npm run build`。
 
 ### 3.4 第二層預留的 Auth / RBAC 雙關卡規劃
-- **第一關：`backend/src/middlewares/authMiddleware.js`（Authentication，401）**
-  掛載於 `/api` 前綴，負責驗證 Token/Session 並解析掛載 `req.user`（失敗回 401）。MVP 階段暫不阻擋測試，並注入一致的模擬使用者物件。
-- **第二關：`backend/src/middlewares/rbacMiddleware.js`（Authorization，403）**
-  提供宣告式 `requirePermission(permission)` 掛載於各支路由（如 `patient:read`、`order:read`、`order:create`、`order:edit`），未來啟用正式權限比對時，權限不足即回傳 403，且不需改動任何 Controller 或 Service。
+- `backend/src/middlewares/authMiddleware.js`（第一關，未來負責驗證 Token/Session 並回傳 `401`）與 `backend/src/middlewares/rbacMiddleware.js`（第二關，宣告式 `requirePermission`，未來負責檢查權限並回傳 `403`）。
+- **目前僅保留約 10 行的極簡骨架，MVP 階段一律放行 `next()`**，尚未啟用真實身份驗證與權限保護。
