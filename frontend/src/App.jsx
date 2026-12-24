@@ -80,11 +80,14 @@ function App() {
         )}
       </Container>
 
-      <OrderDialog
-        patient={selectedPatient}
-        open={Boolean(selectedPatient)}
-        onClose={() => setSelectedPatient(null)}
-      />
+      {selectedPatient && (
+        <OrderDialog
+          key={selectedPatient.id}
+          patient={selectedPatient}
+          open
+          onClose={() => setSelectedPatient(null)}
+        />
+      )}
     </Box>
   );
 }

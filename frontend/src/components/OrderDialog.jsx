@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -26,6 +26,8 @@ import {
   updateOrder,
 } from '../api/client';
 
+const MAX_ORDER_MESSAGE_LENGTH = 2000;
+
 function formatDateTime(isoString) {
   if (!isoString) return '';
   return new Intl.DateTimeFormat('zh-TW', {
@@ -37,11 +39,23 @@ function formatDateTime(isoString) {
   }).format(new Date(isoString));
 }
 
+function validateOrderMessage(rawText) {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { error: '請輸入醫囑內容，不可為空白' };
+  }
+  if (Array.from(trimmed).length > MAX_ORDER_MESSAGE_LENGTH) {
+    return { error: `醫囑內容不可超過 ${MAX_ORDER_MESSAGE_LENGTH} 字` };
+  }
+  return { value: trimmed };
+}
+
 function OrderDialog({ patient, open, onClose }) {
   const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   // 新增醫囑狀態
   const [isAdding, setIsAdding] = useState(false);
@@ -51,32 +65,36 @@ function OrderDialog({ patient, open, onClose }) {
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [editingMessage, setEditingMessage] = useState('');
 
-  useEffect(() => {
-    if (!open || !patient) {
-      return;
-    }
+  const isMountedRef = useRef(true);
+  const submittingRef = useRef(false);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let isCancelled = false;
 
     async function loadOrders() {
       setLoading(true);
-      setError('');
-      setIsAdding(false);
-      setNewMessage('');
-      setEditingOrderId(null);
-      setEditingMessage('');
+      setLoadError('');
+      setOrders([]);
 
       try {
         const data = await fetchPatientOrders(patient.id);
-        if (!isCancelled) {
-          setOrders(data || []);
+        if (!isCancelled && isMountedRef.current) {
+          setOrders(data);
         }
       } catch (err) {
-        if (!isCancelled) {
-          setError(err.message || '讀取醫囑失敗');
+        if (!isCancelled && isMountedRef.current) {
+          setOrders([]);
+          setLoadError(err.message || '讀取醫囑失敗');
         }
       } finally {
-        if (!isCancelled) {
+        if (!isCancelled && isMountedRef.current) {
           setLoading(false);
         }
       }
@@ -87,32 +105,48 @@ function OrderDialog({ patient, open, onClose }) {
     return () => {
       isCancelled = true;
     };
-  }, [open, patient]);
+  }, [patient.id]);
+
+  // 送出途中統一阻止透過 Esc、背景點擊或關閉鈕關閉彈窗
+  function handleRequestClose() {
+    if (submittingRef.current) {
+      return;
+    }
+    onClose();
+  }
 
   async function handleCreateOrder(event) {
     event.preventDefault();
-    const trimmed = newMessage.trim();
-    if (!trimmed) {
-      setError('請輸入醫囑內容，不可為空白');
+    if (submittingRef.current) return;
+
+    const { value, error } = validateOrderMessage(newMessage);
+    if (error) {
+      setActionError(error);
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
-    setError('');
+    setActionError('');
     try {
-      const created = await createPatientOrder(patient.id, trimmed);
+      const created = await createPatientOrder(patient.id, value);
+      if (!isMountedRef.current) return;
       setOrders((prev) => [created, ...prev]);
       setNewMessage('');
       setIsAdding(false);
     } catch (err) {
-      setError(err.message || '新增醫囑失敗');
+      if (!isMountedRef.current) return;
+      setActionError(err.message || '新增醫囑失敗，請稍後再試');
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
   function handleStartEdit(order) {
-    setError('');
+    setActionError('');
     setEditingOrderId(order.id);
     setEditingMessage(order.message);
   }
@@ -120,34 +154,42 @@ function OrderDialog({ patient, open, onClose }) {
   function handleCancelEdit() {
     setEditingOrderId(null);
     setEditingMessage('');
-    setError('');
+    setActionError('');
   }
 
   async function handleSaveEdit(orderId) {
-    const trimmed = editingMessage.trim();
-    if (!trimmed) {
-      setError('醫囑內容不可為空白');
+    if (submittingRef.current) return;
+
+    const { value, error } = validateOrderMessage(editingMessage);
+    if (error) {
+      setActionError(error);
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
-    setError('');
+    setActionError('');
     try {
-      const updated = await updateOrder(orderId, trimmed);
+      const updated = await updateOrder(orderId, value);
+      if (!isMountedRef.current) return;
       setOrders((prev) =>
         prev.map((item) => (item.id === orderId ? updated : item))
       );
       setEditingOrderId(null);
       setEditingMessage('');
     } catch (err) {
-      setError(err.message || '更新醫囑失敗');
+      if (!isMountedRef.current) return;
+      setActionError(err.message || '更新醫囑失敗，請稍後再試');
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <Dialog open={open} onClose={handleRequestClose} fullWidth maxWidth="sm">
       <DialogTitle
         sx={{
           display: 'flex',
@@ -157,15 +199,15 @@ function OrderDialog({ patient, open, onClose }) {
         }}
       >
         <Typography variant="h6" component="span">
-          {patient ? `${patient.name} 的醫囑列表` : '醫囑列表'}
+          {`${patient.name} 的醫囑列表`}
         </Typography>
         <Button
           variant="contained"
           size="small"
           startIcon={<AddIcon />}
-          disabled={loading || submitting}
+          disabled={loading || Boolean(loadError) || submitting}
           onClick={() => {
-            setError('');
+            setActionError('');
             setIsAdding((prev) => !prev);
           }}
         >
@@ -174,9 +216,13 @@ function OrderDialog({ patient, open, onClose }) {
       </DialogTitle>
 
       <DialogContent dividers>
-        {error && (
-          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
-            {error}
+        {actionError && (
+          <Alert
+            severity="error"
+            sx={{ mb: 2 }}
+            onClose={() => setActionError('')}
+          >
+            {actionError}
           </Alert>
         )}
 
@@ -190,6 +236,7 @@ function OrderDialog({ patient, open, onClose }) {
               <TextField
                 label="新增醫囑內容"
                 placeholder="例如：超過120請施打8u"
+                helperText={`上限 ${MAX_ORDER_MESSAGE_LENGTH} 字`}
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
                 fullWidth
@@ -204,7 +251,7 @@ function OrderDialog({ patient, open, onClose }) {
                   onClick={() => {
                     setIsAdding(false);
                     setNewMessage('');
-                    setError('');
+                    setActionError('');
                   }}
                   disabled={submitting}
                 >
@@ -227,6 +274,8 @@ function OrderDialog({ patient, open, onClose }) {
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress />
           </Box>
+        ) : loadError ? (
+          <Alert severity="error">{loadError}</Alert>
         ) : orders.length === 0 ? (
           <Typography color="text.secondary" align="center" sx={{ py: 3 }}>
             尚無醫囑紀錄，可點擊右上角「新增 Order」建立。
@@ -248,6 +297,7 @@ function OrderDialog({ patient, open, onClose }) {
                         <TextField
                           value={editingMessage}
                           onChange={(e) => setEditingMessage(e.target.value)}
+                          helperText={`上限 ${MAX_ORDER_MESSAGE_LENGTH} 字`}
                           fullWidth
                           multiline
                           minRows={2}
@@ -324,7 +374,9 @@ function OrderDialog({ patient, open, onClose }) {
       </DialogContent>
 
       <DialogActions>
-        <Button onClick={onClose}>關閉</Button>
+        <Button onClick={handleRequestClose} disabled={submitting}>
+          關閉
+        </Button>
       </DialogActions>
     </Dialog>
   );
