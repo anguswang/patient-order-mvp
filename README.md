@@ -2,6 +2,8 @@
 
 前後端分離、環境無關（Environment-Agnostic）的住民與醫囑管理系統 MVP，採用 Monorepo 結構：`database/`、`backend/`、`frontend/`。
 
+> **安全提醒**：本專案為單機無登入展示環境，所有服務預設僅綁定本機回環位址（`127.0.0.1`），**僅限使用假資料（Mock Data）測試，請勿輸入真實病患個資或暴露於公開網路**。
+
 ---
 
 ## 1. 快速啟動步驟
@@ -46,8 +48,13 @@ cd frontend
 npm run dev
 ```
 
-- Backend API：`http://localhost:3000`
-- Frontend UI：`http://localhost:5173`
+- Backend API：`http://127.0.0.1:3000`
+- Frontend UI：`http://127.0.0.1:5173`（Vite 已啟用 `strictPort: true`，若埠被占用將直接提示而非自動換埠）
+
+### 執行後端單元驗證（`node:test`）
+```bash
+cd backend && npm test
+```
 
 > 如需重置本機測試資料，可執行 `docker compose down -v && docker compose up -d --wait`。
 
@@ -86,3 +93,6 @@ npm run dev
 ### 3.4 第二層預留的 Auth / RBAC 雙關卡規劃
 - `backend/src/middlewares/authMiddleware.js`（第一關，未來負責驗證 Token/Session 並回傳 `401`）與 `backend/src/middlewares/rbacMiddleware.js`（第二關，宣告式 `requirePermission`，未來負責檢查權限並回傳 `403`）。
 - **目前僅保留約 10 行的極簡骨架，MVP 階段一律放行 `next()`**，尚未啟用真實身份驗證與權限保護。
+
+### 3.5 資料存取層解耦（Database Layer Encapsulation）
+我將資料庫 Driver、連線池、Transaction 與 SQL 操作集中封裝在 Database Layer（`backend/src/db/`，包含 `pool.js`、`database.js`、`patientRepository.js`、`orderRepository.js`），避免 Service 直接依賴特定資料庫實作，並統一回傳純 JavaScript 物件／陣列而非 `pg` 原生查詢結構。未來若需要從 PostgreSQL 切換至 MySQL，可以將主要修改範圍限制在資料存取層及 Schema，降低對商業邏輯的影響。
