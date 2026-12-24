@@ -1,9 +1,10 @@
-const pool = require('../db/pool');
+const orderRepository = require('../db/orderRepository');
 const patientService = require('./patientService');
 
 function createHttpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
+  err.expose = true;
   return err;
 }
 
@@ -13,15 +14,7 @@ async function getOrdersByPatientId(patientId) {
     throw createHttpError(404, `找不到住民（ID: ${patientId}）`);
   }
 
-  // 走複合索引 idx_orders_patient_created_at (patient_id, created_at DESC)
-  const result = await pool.query(
-    `SELECT id, patient_id, message, created_at, updated_at
-     FROM orders
-     WHERE patient_id = $1
-     ORDER BY created_at DESC`,
-    [patientId]
-  );
-  return result.rows;
+  return orderRepository.findOrdersByPatientId(patientId);
 }
 
 async function createOrder(patientId, message) {
@@ -30,29 +23,16 @@ async function createOrder(patientId, message) {
     throw createHttpError(404, `找不到住民（ID: ${patientId}）`);
   }
 
-  const result = await pool.query(
-    `INSERT INTO orders (patient_id, message)
-     VALUES ($1, $2)
-     RETURNING id, patient_id, message, created_at, updated_at`,
-    [patientId, message]
-  );
-  return result.rows[0];
+  return orderRepository.createOrder(patientId, message);
 }
 
 async function updateOrder(orderId, message) {
-  const result = await pool.query(
-    `UPDATE orders
-     SET message = $1, updated_at = NOW()
-     WHERE id = $2
-     RETURNING id, patient_id, message, created_at, updated_at`,
-    [message, orderId]
-  );
-
-  if (result.rows.length === 0) {
+  const updated = await orderRepository.updateOrder(orderId, message);
+  if (!updated) {
     throw createHttpError(404, `找不到醫囑（ID: ${orderId}）`);
   }
 
-  return result.rows[0];
+  return updated;
 }
 
 module.exports = {

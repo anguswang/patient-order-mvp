@@ -1,18 +1,11 @@
-const pool = require('../db/pool');
+const patientRepository = require('../db/patientRepository');
 
 async function getAllPatients() {
-  const result = await pool.query(
-    'SELECT id, name FROM patients ORDER BY id ASC'
-  );
-  return result.rows;
+  return patientRepository.findAllPatients();
 }
 
 async function getPatientById(patientId) {
-  const result = await pool.query(
-    'SELECT id, name FROM patients WHERE id = $1',
-    [patientId]
-  );
-  return result.rows[0] || null;
+  return patientRepository.findPatientById(patientId);
 }
 
 module.exports = {
