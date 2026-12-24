@@ -9,7 +9,10 @@ CREATE TABLE IF NOT EXISTS patients (
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   patient_id INTEGER NOT NULL REFERENCES patients(id),
-  message TEXT NOT NULL CHECK (btrim(message) <> ''),
+  message TEXT NOT NULL CHECK (
+    btrim(message, E' \t\r\n') <> ''
+    AND char_length(btrim(message, E' \t\r\n')) <= 2000
+  ),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -20,7 +23,8 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS idx_orders_patient_created_at
   ON orders (patient_id, created_at DESC);
 
--- Seed Data：5 位固定住民
+-- Seed Data（僅供全新空資料庫初始化使用，假設 ID 自 1 遞增，不可重複執行）
+-- 5 位固定住民
 INSERT INTO patients (name) VALUES
   ('小民'),
   ('阿花'),
